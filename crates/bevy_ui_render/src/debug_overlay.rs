@@ -1,6 +1,6 @@
 use crate::{
     clipping::clip_polygon, extract_layout::ExtractedUiLayout, shader_flags, DrawUi, TransparentUi,
-    UiAntiAlias, UiCameraView, UiMeta, UiPipeline, UiPipelineKey, UiVertex, QUAD_UVS,
+    UiAntiAlias, UiCameraView, UiItemVertices, UiPipeline, UiPipelineKey, UiVertex, QUAD_UVS,
     QUAD_VERTEX_POSITIONS,
 };
 
@@ -221,6 +221,7 @@ pub fn queue_debug_overlay(
             batch_range: 0..0,
             extra_index: PhaseItemExtraIndex::None,
             indexed: true,
+            batch_index: None,
         });
     }
 }
@@ -230,7 +231,7 @@ fn push_debug_outline(
     rect: Rect,
     border_radius: ResolvedBorderRadius,
     (line_color, line_width, clip, transform): &(LinearRgba, f32, Option<&CalculatedClip>, Affine2),
-    ui_meta: &mut UiMeta,
+    item: &mut UiItemVertices,
 ) {
     let size = rect.size();
     let transform = transform * Affine2::from_translation(rect.center());
@@ -251,32 +252,24 @@ fn push_debug_outline(
     }
 
     let flags = shader_flags::UNTEXTURED | shader_flags::BORDER_ALL;
-    let vertex_start = ui_meta.vertices.len() as u32;
     let color = line_color.to_f32_array();
 
-    for &(position, (uv, point)) in &vertices {
-        ui_meta.vertices.push(UiVertex {
-            position: position.extend(0.).into(),
-            uv: uv.into(),
-            color,
-            flags,
-            radius: border_radius.into(),
-            border: [*line_width; 4],
-            size: size.into(),
-            point: point.into(),
-        });
-    }
-    for i in 1..vertices.len() as u32 - 1 {
-        ui_meta.indices.push(vertex_start);
-        ui_meta.indices.push(vertex_start + i);
-        ui_meta.indices.push(vertex_start + i + 1);
-    }
+    item.push_polygon(&vertices, |position, (uv, point)| UiVertex {
+        position: position.extend(0.).into(),
+        uv: uv.into(),
+        color,
+        flags,
+        radius: border_radius.into(),
+        border: [*line_width; 4],
+        size: size.into(),
+        point: point.into(),
+    });
 }
 
 /// The debug overlay consists of just outlines drawn above the UI, so one phase item can hold
 /// all the outlines per camera
-pub fn push_debug_overlay_vertices(
-    ui_meta: &mut UiMeta,
+pub(crate) fn push_debug_overlay_vertices(
+    item: &mut UiItemVertices,
     extracted_ui_layout: &ExtractedUiLayout,
     extracted_ui_debug_overlay: &ExtractedUiDebugOverlay,
     extracted_camera: Entity,
@@ -286,6 +279,8 @@ pub fn push_debug_overlay_vertices(
     {
         return;
     }
+
+    item.set_texture(None);
 
     for (main_entity, layout) in extracted_ui_layout.layout.iter() {
         if layout.extracted_camera != extracted_camera {
@@ -315,7 +310,7 @@ pub fn push_debug_overlay_vertices(
                 layout.uinode.border_box(),
                 layout.uinode.border_radius,
                 style,
-                ui_meta,
+                item,
             );
         }
 
@@ -324,7 +319,7 @@ pub fn push_debug_overlay_vertices(
                 layout.uinode.padding_box(),
                 layout.uinode.inner_radius(),
                 style,
-                ui_meta,
+                item,
             );
         }
 
@@ -333,13 +328,13 @@ pub fn push_debug_overlay_vertices(
                 layout.uinode.content_box(),
                 ResolvedBorderRadius::ZERO,
                 style,
-                ui_meta,
+                item,
             );
         }
 
         if debug_outline.outline_scrollbars {
             if let Some((gutter, [thumb_min, thumb_max])) = layout.uinode.horizontal_scrollbar() {
-                push_debug_outline(gutter, ResolvedBorderRadius::ZERO, style, ui_meta);
+                push_debug_outline(gutter, ResolvedBorderRadius::ZERO, style, item);
                 push_debug_outline(
                     Rect {
                         min: Vec2::new(thumb_min, gutter.min.y),
@@ -347,11 +342,11 @@ pub fn push_debug_overlay_vertices(
                     },
                     ResolvedBorderRadius::ZERO,
                     style,
-                    ui_meta,
+                    item,
                 );
             }
             if let Some((gutter, [thumb_min, thumb_max])) = layout.uinode.vertical_scrollbar() {
-                push_debug_outline(gutter, ResolvedBorderRadius::ZERO, style, ui_meta);
+                push_debug_outline(gutter, ResolvedBorderRadius::ZERO, style, item);
                 push_debug_outline(
                     Rect {
                         min: Vec2::new(gutter.min.x, thumb_min),
@@ -359,7 +354,7 @@ pub fn push_debug_overlay_vertices(
                     },
                     ResolvedBorderRadius::ZERO,
                     style,
-                    ui_meta,
+                    item,
                 );
             }
         }

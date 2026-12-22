@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use super::{ImageNodeBindGroups, UiBatch, UiMeta, UiViewTarget};
+use super::{ImageNodeBindGroups, UiMeta, UiViewTarget};
 
 use crate::UiCameraView;
 use bevy_ecs::{
@@ -83,6 +83,8 @@ pub struct TransparentUi {
     pub batch_range: Range<u32>,
     pub extra_index: PhaseItemExtraIndex,
     pub indexed: bool,
+    // Index to UiMeta batch . None if isn't a batch item (e.g a node outside a batch).
+    pub batch_index: Option<u32>,
 }
 
 impl PhaseItem for TransparentUi {
@@ -178,26 +180,29 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetUiViewBindGroup<I> {
 }
 
 pub struct DrawUiNode;
-impl<P: PhaseItem> RenderCommand<P> for DrawUiNode {
+impl RenderCommand<TransparentUi> for DrawUiNode {
     type Param = (SRes<UiMeta>, SRes<ImageNodeBindGroups>);
     type ViewQuery = ();
-    type ItemQuery = Read<UiBatch>;
+    type ItemQuery = ();
 
     #[inline]
     fn render<'w>(
-        _item: &P,
+        item: &TransparentUi,
         _view: (),
-        batch: Option<&'w UiBatch>,
+        _entity: Option<()>,
         (ui_meta, image_bind_groups): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let Some(batch) = batch else {
+        let Some(batch_index) = item.batch_index else {
             return RenderCommandResult::Skip;
+        };
+        let ui_meta = ui_meta.into_inner();
+        let Some(batch) = ui_meta.batches.get(batch_index as usize) else {
+            return RenderCommandResult::Failure("batch index out of range");
         };
         if batch.texture_changes.is_empty() {
             return RenderCommandResult::Skip;
         }
-        let ui_meta = ui_meta.into_inner();
         let Some(vertices) = ui_meta.vertices.buffer() else {
             return RenderCommandResult::Failure("missing vertices to draw ui");
         };
@@ -215,7 +220,10 @@ impl<P: PhaseItem> RenderCommand<P> for DrawUiNode {
         let image_bind_groups = image_bind_groups.into_inner();
         for range_index in batch.texture_changes.clone() {
             let (texture_range, image) = &ui_meta.texture_changes[range_index as usize];
-            pass.set_bind_group(1, image_bind_groups.values.get(image).unwrap(), &[]);
+            let Some(bind_group) = image_bind_groups.values.get(&image.unwrap_or_default()) else {
+                return RenderCommandResult::Failure("missing image bind group");
+            };
+            pass.set_bind_group(1, bind_group, &[]);
             pass.draw_indexed(texture_range.clone(), 0, 0..1);
         }
         RenderCommandResult::Success
